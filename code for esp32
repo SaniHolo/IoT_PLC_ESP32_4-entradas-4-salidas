@@ -1,0 +1,100 @@
+// =======================================================
+//  ESP32-S3 - Programa tipo PLC (4 Entradas / 4 Relés)
+// =======================================================
+
+const int NUM_CANALES = 4;
+
+// Mapeo físico de pines (I0..I3 -> Q0..Q3)
+const int PIN_ENTRADAS[NUM_CANALES] = {20, 21, 47, 48};
+const int PIN_RELES[NUM_CANALES]    = {10, 11, 12, 13};
+
+// Configuración de los módulos de relés:
+// true  = Relés activados con 0 lógico (LOW) -> mayoría de módulos optoacoplados
+// false = Relés activados con 1 lógico (HIGH)
+const bool RELE_ACTIVO_BAJO = true;
+const int RELE_ON  = RELE_ACTIVO_BAJO ? LOW  : HIGH;
+const int RELE_OFF = RELE_ACTIVO_BAJO ? HIGH : LOW;
+
+// Tiempo de filtro antirrebote en milisegundos (evita disparos falsos)
+const unsigned long TIEMPO_ANTIRREBOTE = 50;
+
+// Registros internos (imagen de proceso tipo PLC)
+bool I[NUM_CANALES] = {false, false, false, false}; // Entradas estables (true = 0 lógico)
+bool Q[NUM_CANALES] = {false, false, false, false}; // Salidas hacia relés
+
+// Variables auxiliares para antirrebote
+bool ultimaLecturaCruda[NUM_CANALES]     = {false, false, false, false};
+unsigned long tiempoCambio[NUM_CANALES]  = {0, 0, 0, 0};
+
+void setup() {
+  Serial.begin(115200);
+
+  for (int i = 0; i < NUM_CANALES; i++) {
+    // 1. Configurar entradas con pull-up interno (reposo en 1 lógico)
+    pinMode(PIN_ENTRADAS[i], INPUT_PULLUP);
+
+    // 2. Asegurar que todos los relés inicien APAGADOS antes de habilitar la salida
+    digitalWrite(PIN_RELES[i], RELE_OFF);
+    pinMode(PIN_RELES[i], OUTPUT);
+  }
+
+  Serial.println("PLC ESP32-S3 iniciado. Esperando 0 logico en entradas...");
+}
+
+void loop() {
+  // Ciclo de escaneo estándar de un PLC
+  leerEntradas();
+  ejecutarLogica();
+  escribirSalidas();
+}
+
+// -------------------------------------------------------
+// FASE 1: Lectura de entradas con filtro antirrebote
+// -------------------------------------------------------
+void leerEntradas() {
+  unsigned long ahora = millis();
+
+  for (int i = 0; i < NUM_CANALES; i++) {
+    // Detecta 0 lógico (LOW) como entrada activa (true)
+    bool lecturaActual = (digitalRead(PIN_ENTRADAS[i]) == LOW);
+
+    if (lecturaActual != ultimaLecturaCruda[i]) {
+      tiempoCambio[i] = ahora;
+      ultimaLecturaCruda[i] = lecturaActual;
+    }
+
+    if ((ahora - tiempoCambio[i]) >= TIEMPO_ANTIRREBOTE) {
+      if (I[i] != lecturaActual) {
+        I[i] = lecturaActual;
+        Serial.printf("Entrada I%d (GPIO %d) -> %s\n",
+                      i, PIN_ENTRADAS[i], I[i] ? "ACTIVA (0 logico)" : "INACTIVA");
+      }
+    }
+  }
+}
+
+// -------------------------------------------------------
+// FASE 2: Lógica de control (modificable según tu proceso)
+// -------------------------------------------------------
+void ejecutarLogica() {
+  // Modo directo 1 a 1: cada entrada activa su relé
+  Q[0] = I[0]; // GPIO 20 -> Relé en GPIO 10
+  Q[1] = I[1]; // GPIO 21 -> Relé en GPIO 11
+  Q[2] = I[2]; // GPIO 47 -> Relé en GPIO 12
+  Q[3] = I[3]; // GPIO 48 -> Relé en GPIO 13
+
+  /* Ejemplos de lógica combinacional que puedes sustituir arriba:
+   * Q[0] = I[0] && I[1];  // Relé 1 solo activa si ambas entradas están en 0 lógico
+   * Q[1] = I[0] || I[1];  // Relé 2 activa si cualquiera está en 0 lógico
+   * Q[2] = !I[2];         // Salida negada (normalmente cerrada)
+   */
+}
+
+// -------------------------------------------------------
+// FASE 3: Escritura física en los pines de los relés
+// -------------------------------------------------------
+void escribirSalidas() {
+  for (int i = 0; i < NUM_CANALES; i++) {
+    digitalWrite(PIN_RELES[i], Q[i] ? RELE_ON : RELE_OFF);
+  }
+}
